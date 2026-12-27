@@ -7,6 +7,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import strategy
 from bind import bind_nonce
+from bot import floor_to_step
 
 
 def rising(n=240, start=100.0, step=1.001):
@@ -54,6 +55,12 @@ def main():
     assert nonce.startswith("mf1:") and len(nonce) == 44
     assert all(c in "abcdefghijklmnopqrstuvwxyz234567" for c in nonce[4:])
     assert nonce == bind_nonce("predicted-perps-week-01", "acct", "agt_x")
+
+    # Quantity steps: floor to the venue increment, never round up.
+    assert floor_to_step(0.108602, 0.00001) == "0.10860"
+    assert floor_to_step(7411.501861, 1) == "7411"
+    assert floor_to_step(103.066951, 0.01) == "103.06"
+    assert floor_to_step(0.004, 0.01) == "0.00"
 
     print("selftest ok")
     return 0

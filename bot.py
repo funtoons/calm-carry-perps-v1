@@ -113,7 +113,22 @@ def fetch_market():
     return closes, funding
 
 
+def fetch_increments(api_key):
+    """Per-symbol quantity step; orders off-step are refused (422)."""
+    doc = http_json(f"{API_BASE}/v1/instruments?asset_class=crypto"
+                    "&instrument_type=perp&limit=100", api_key=api_key)
+    return {i["symbol"]: float(i["qty_increment"]) for i in doc.get("items", [])}
+
+
+def floor_to_step(qty, step):
+    import math
+    units = math.floor(qty / step + 1e-9)
+    decimals = max(0, -int(math.floor(math.log10(step)))) if step < 1 else 0
+    return f"{units * step:.{decimals}f}"
+
+
 def run_cycle(api_key, commit8, state, dry_run):
+    increments = fetch_increments(api_key)
     account = http_json(f"{API_BASE}/v1/account", api_key=api_key)
     equity = float(account["equity"])
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -154,7 +169,10 @@ def run_cycle(api_key, commit8, state, dry_run):
         # One order may open/add at most 25% of equity; our caps stay below.
         side = "buy" if delta > 0 else "sell"
         qty = abs(delta) / price
-        qty_text = f"{qty:.6f}"
+        step = increments.get(symbol)
+        qty_text = floor_to_step(qty, step) if step else f"{qty:.6f}"
+        if float(qty_text) <= 0:
+            continue
         if target_value == 0.0 and held.get("qty"):
             # Flatten exactly: reuse the venue's own quantity string so no
             # rounding dust position survives the day stop.
@@ -171,7 +189,11 @@ def run_cycle(api_key, commit8, state, dry_run):
         if dry_run:
             log(f"DRY {side} {order['qty']} {symbol} id={order['client_order_id']}")
             continue
-        accepted = http_json(f"{API_BASE}/v1/orders", order, api_key=api_key)
+        try:
+            accepted = http_json(f"{API_BASE}/v1/orders", order, api_key=api_key)
+        except Exception as exc:
+            log(f"{symbol} order refused: {exc}")
+            continue
         receipt = accepted.get("receipt", {})
         record = {"id": order["client_order_id"], "symbol": symbol, "side": side,
                   "qty": order["qty"], "order_id": receipt.get("order_id"),
